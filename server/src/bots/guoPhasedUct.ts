@@ -107,12 +107,12 @@ export function hierarchicalAction(fb: FastBoard, slot: number, rnd: () => numbe
     dirs.length = 0;
     for (let e = 0; e < 8; e++) {
       const v = ray[to * 8 + e]!;
-      if (v >= 0 && v !== from && cells[v] === EMPTY) dirs.push(e);
+      if (v >= 0 && (v === from ? !fb.burnOrigin : cells[v] === EMPTY)) dirs.push(e);
     }
     if (dirs.length === 0) continue;
     const e = dirs[Math.floor(rnd() * dirs.length)]!;
     let alen = 0;
-    for (let v = ray[to * 8 + e]!; v >= 0 && v !== from && cells[v] === EMPTY; v = ray[v * 8 + e]!) alen++;
+    for (let v = ray[to * 8 + e]!; v >= 0 && (v === from ? !fb.burnOrigin : cells[v] === EMPTY); v = ray[v * 8 + e]!) alen++;
     let sh = to;
     for (let s = 1 + Math.floor(rnd() * alen); s > 0; s--) sh = ray[sh * 8 + e]!;
     return pack(from, to, sh);
@@ -204,11 +204,13 @@ export function createGuoPhasedUct(): ResearchBot {
       const s = new Scratch(fb.size);
       const phase = guoPhase(fb);
       const cfg = PHASES[phase];
-      if (phase === 0 && isFirstTurn(fb)) {
+      if (phase === 0 && isFirstTurn(fb) && input.options.disableOpeningBook !== true) {
         const book = bookMove(fb, me, s);
         if (book) {
           return {
             action: book.action,
+            simulations: 0,
+            searchNodes: 0,
             reasoning:
               `Opening book (phase 0): star point ${cellName(fb, book.square)} — central, balanced territory and high mobility: ${actionName(fb, book.action)}. ` +
               statLine([['Phase', 'Opening'], ['', 'book move'], ['Score', `+${book.score.toFixed(1)}`]]),
@@ -264,11 +266,14 @@ export function createGuoPhasedUct(): ResearchBot {
         },
         cfg.k,
         prng(fb.hashHi ^ 0x6a09e667 ^ (me * 0x165667b1)),
+        input.options.disableMoveGroups === true,
       );
       const res = mcts.run(me, clock);
       const elapsed = Math.max(1, input.budgetMs - Math.max(0, clock.remaining()));
       return {
         action: res.action,
+        simulations: res.simulations,
+        searchNodes: clock.totalNodes(),
         reasoning:
           `Phased UCT (${cfg.name}, K=${cfg.k}, ${cfg.rootMoves}/${cfg.innerMoves} moves kept): ${actionName(fb, res.action)} ` +
           `won ${(res.value * 100).toFixed(0)}% of hierarchical playouts. ` +

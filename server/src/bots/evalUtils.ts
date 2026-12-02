@@ -159,6 +159,8 @@ export class FastBoard {
   hashLo = 0;
   hashHi = 0;
   empties = 0;
+  /** Tribal Wars fire trail (`true`) or standard Amazons (`false`: the vacated square stays empty). */
+  burnOrigin = true;
   private readonly z: ZobristKeys;
 
   constructor(n: number, players: ReadonlyArray<number>) {
@@ -176,6 +178,7 @@ export class FastBoard {
   static fromState(state: GameState): FastBoard {
     const slot = (p: PlayerId) => ALL_PLAYERS.indexOf(p);
     const fb = new FastBoard(state.boardSize, state.players.map(slot));
+    fb.burnOrigin = state.burnOriginSquare !== false;
     fb.aliveMask = 0;
     for (const p of state.activePlayers) fb.aliveMask |= 1 << slot(p);
     const lists: number[][] = [[], [], [], []];
@@ -200,6 +203,7 @@ export class FastBoard {
   /** Copy (independent buffers) — used by placement search and region solvers. */
   clone(): FastBoard {
     const fb = new FastBoard(this.n, this.order);
+    fb.burnOrigin = this.burnOrigin;
     fb.cells.set(this.cells);
     for (let s = 0; s < 4; s++) fb.pieces[s] = Int16Array.from(this.pieces[s]!);
     fb.aliveMask = this.aliveMask;
@@ -272,7 +276,7 @@ export class FastBoard {
     while (k < list.length && list[k] !== from) k++;
     if (k === list.length) throw new Error(`no ${playerOf(slot)} totem on ${from}`);
     list[k] = to;
-    this.setCell(from, FIRE);
+    this.setCell(from, this.burnOrigin ? FIRE : EMPTY);
     this.setCell(to, codeOf(slot));
     return k;
   }
@@ -370,6 +374,8 @@ export class FastBoard {
       for (let d = 0; d < 8; d++) {
         let to = ray[from * 8 + d]!;
         while (to >= 0 && cells[to] === EMPTY) {
+          // Standard Amazons: the vacated square stays empty, so the arrow can always go back there.
+          if (!this.burnOrigin) return true;
           // After moving, `from` is fire; any other empty neighbour of `to` is a legal arrow.
           for (let e = 0; e < 8; e++) {
             const v = ray[to * 8 + e]!;
@@ -417,7 +423,8 @@ export class FastBoard {
         while (to >= 0 && cells[to] === EMPTY) {
           for (let e = 0; e < 8; e++) {
             const v = ray[to * 8 + e]!;
-            if (v >= 0 && v !== from && cells[v] === EMPTY) {
+            // `from` still holds the totem here: it is a legal arrow square only without the fire trail.
+            if (v >= 0 && (v === from ? !this.burnOrigin : cells[v] === EMPTY)) {
               out.push(from | (to << 8));
               break;
             }
@@ -465,30 +472,54 @@ export function actionName(fb: FastBoard, a: number): string {
 export class Timeout extends Error {}
 export const TIMEOUT = new Timeout('search deadline');
 
+/**
+ * Anytime search clock. Besides the wall-clock deadline it can carry an
+ * optional node budget (`nodeLimit`): once the nodes counted on this clock and
+ * on every sub-clock reach the limit, the clock is expired. A search that stops
+ * on its node budget (before the deadline) is fully deterministic — the
+ * benchmark uses this for bit-exact reproducible games.
+ */
 export class Clock {
   nodes = 0;
-  constructor(readonly deadline: number) {}
+  private readonly children: Clock[] = [];
+  constructor(
+    readonly deadline: number,
+    readonly nodeLimit: number = Infinity,
+  ) {}
 
-  static fromBudget(budgetMs: number): Clock {
-    return new Clock(performance.now() + budgetMs);
+  static fromBudget(budgetMs: number, nodeLimit: number = Infinity): Clock {
+    return new Clock(performance.now() + budgetMs, nodeLimit > 0 ? nodeLimit : Infinity);
   }
 
-  /** Counts a node; throws `TIMEOUT` once the deadline has passed (checked every 64 nodes). */
+  /** Nodes counted on this clock and all of its sub-clocks. */
+  totalNodes(): number {
+    let n = this.nodes;
+    for (const c of this.children) n += c.totalNodes();
+    return n;
+  }
+
+  private overNodes(): boolean {
+    return this.nodeLimit !== Infinity && this.totalNodes() >= this.nodeLimit;
+  }
+
+  /** Counts a node; throws `TIMEOUT` once the deadline (or node budget) has passed (checked every 64 nodes). */
   tick(): void {
-    if ((++this.nodes & 63) === 0 && performance.now() >= this.deadline) throw TIMEOUT;
+    if ((++this.nodes & 63) === 0 && (performance.now() >= this.deadline || this.overNodes())) throw TIMEOUT;
   }
 
   expired(): boolean {
-    return performance.now() >= this.deadline;
+    return this.overNodes() || performance.now() >= this.deadline;
   }
 
   remaining(): number {
-    return this.deadline - performance.now();
+    return this.overNodes() ? 0 : this.deadline - performance.now();
   }
 
-  /** A sub-clock that ends at `fraction` of the remaining time (never later than this one). */
+  /** A sub-clock that ends at `fraction` of the remaining time / node budget (never later than this one). */
   slice(fraction: number): Clock {
-    const c = new Clock(performance.now() + Math.max(0, this.remaining()) * fraction);
+    const nodeLimit = this.nodeLimit === Infinity ? Infinity : Math.max(1, Math.floor(Math.max(0, this.nodeLimit - this.totalNodes()) * fraction));
+    const c = new Clock(performance.now() + Math.max(0, this.deadline - performance.now()) * fraction, nodeLimit);
+    this.children.push(c);
     return c;
   }
 }
@@ -866,7 +897,7 @@ export function plodFill(fb: FastBoard, slot: number, region: Region, maxTurns =
         // arrow candidates around `to` (excluding `from`, which becomes fire)
         for (let e = 0; e < 8; e++) {
           const a = ray[to * 8 + e]!;
-          if (a < 0 || a === from || b.cells[a] !== EMPTY) continue;
+          if (a < 0 || (a === from ? b.burnOrigin : b.cells[a] !== EMPTY)) continue;
           const degTo = b.emptyNeighbours(to);
           const degA = b.emptyNeighbours(a);
           // Keep a continuation: after the arrow, `to` should still have an exit.
@@ -1081,7 +1112,7 @@ export function randomAction(fb: FastBoard, slot: number, rnd: () => number, all
       const e = Math.floor(rnd() * 8);
       let alen = 0;
       let w = ray[to * 8 + e]!;
-      while (w >= 0 && (cells[w] === EMPTY && w !== from)) {
+      while (w >= 0 && ((cells[w] === EMPTY && w !== from) || (w === from && !fb.burnOrigin))) {
         alen++;
         w = ray[w * 8 + e]!;
       }

@@ -118,13 +118,16 @@ export function createMgPeoMcts(): ResearchBot {
         },
         C_UCT,
         rnd,
+        input.options.disableMoveGroups === true,
       );
       const res = mcts.run(me, clock);
       const elapsed = Math.max(1, input.budgetMs - Math.max(0, clock.remaining()));
       return {
         action: res.action,
+        simulations: res.simulations,
+        searchNodes: clock.totalNodes(),
         reasoning:
-          `Move-Group MCTS (${phase} weights ${w.map((x) => x.toFixed(2)).join('/')}): ${actionName(fb, res.action)} ` +
+          `${input.options.disableMoveGroups ? 'Flat UCT (move groups disabled)' : 'Move-Group MCTS'} (${phase} weights ${w.map((x) => x.toFixed(2)).join('/')}): ${actionName(fb, res.action)} ` +
           `won ${(res.value * 100).toFixed(0)}% of its simulations. ` +
           statLine([
             ['', `${res.simulations.toLocaleString('en-US')} rollouts`],

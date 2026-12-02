@@ -4,6 +4,24 @@
 import type { GameState, PlayerId } from '../../../shared/gameEngine.js';
 import { Clock, EMPTY, FastBoard, TIMEOUT, cellName, signed, slotOf, statLine } from './evalUtils.js';
 
+/**
+ * Optional ablation switches (benchmark `agent_configs.json`, Analysis 4).
+ * Every flag defaults to `false` (= the published algorithm); a flag only
+ * affects the bots that have the corresponding component.
+ */
+export interface BotOptions {
+  /** `research:guo-phased-uct`: skip the first-battle-turn opening book. */
+  readonly disableOpeningBook?: boolean;
+  /** `research:campya-liberty-mc`: plain random playouts instead of liberty-rule playouts. */
+  readonly disableLibertyRule?: boolean;
+  /** `research:amazong-guard`: drop the individual-enclosure (α_A) term `m` from the evaluation. */
+  readonly disableEnclosureMalus?: boolean;
+  /** Move-Group MCTS bots: flat UCT over complete (move + arrow) actions instead of two tree layers. */
+  readonly disableMoveGroups?: boolean;
+}
+
+export const BOT_OPTION_KEYS = ['disableOpeningBook', 'disableLibertyRule', 'disableEnclosureMalus', 'disableMoveGroups'] as const;
+
 export interface BotTurnInput {
   readonly state: GameState;
   readonly fb: FastBoard;
@@ -11,14 +29,23 @@ export interface BotTurnInput {
   readonly me: number;
   readonly clock: Clock;
   readonly budgetMs: number;
+  readonly options: BotOptions;
 }
 
-export interface BotPlacement {
+/** Structured search statistics (null = not applicable to this algorithm/turn). */
+export interface BotSearchStats {
+  /** Monte-Carlo simulations / playouts (MCTS bots only). */
+  simulations?: number | null;
+  /** Search nodes visited (alpha-beta nodes, MCTS iterations, fill nodes, placement evaluations). */
+  searchNodes?: number | null;
+}
+
+export interface BotPlacement extends BotSearchStats {
   cell: number;
   reasoning: string;
 }
 
-export interface BotMove {
+export interface BotMove extends BotSearchStats {
   /** Packed action (from | to << 8 | shoot << 16). */
   action: number;
   reasoning: string;
@@ -140,6 +167,8 @@ export function runPlacement(
   const last = state.placementIndex === state.placementOrder.length - 1;
   return {
     cell: r.cell,
+    searchNodes: clock.totalNodes(),
+    simulations: null,
     reasoning:
       `${philosophy} Totem to ${cellName(fb, r.cell)}${last ? ' (last totem: we move first)' : ''}. ` +
       statLine([

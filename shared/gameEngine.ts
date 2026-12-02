@@ -52,6 +52,13 @@ export interface GameConfig {
   readonly piecesPerPlayer: number;
   /** Defaults to `'MANUAL'`. */
   readonly placementMode?: PlacementMode | undefined;
+  /**
+   * Whether the square a piece vacates ignites (Tribal Wars fire trail).
+   * Defaults to `true`. `false` = standard Game of the Amazons: fire is placed
+   * only on the arrow (`shoot`) square. Used by the benchmark's
+   * `standard-amazons` ruleset; never set by the UI.
+   */
+  readonly burnOriginSquare?: boolean | undefined;
 }
 
 export interface GameState {
@@ -81,6 +88,17 @@ export interface GameState {
    * from it). Always consistent with `board`.
    */
   readonly pieces: ReadonlyArray<Piece>;
+  /**
+   * Ruleset flag (see `GameConfig.burnOriginSquare`). Absent = `true` (Tribal
+   * Wars). Only written to the state when `false`, so existing Tribal Wars
+   * states and archives are unchanged.
+   */
+  readonly burnOriginSquare?: boolean;
+}
+
+/** True unless the state uses standard Amazons rules (`burnOriginSquare: false`). */
+export function burnsOrigin(state: Pick<GameState, 'burnOriginSquare'>): boolean {
+  return state.burnOriginSquare !== false;
 }
 
 export class GameRuleError extends Error {
@@ -244,9 +262,9 @@ export function isQueenReachable(board: Board, origin: Position, target: Positio
 }
 
 /** Board after the move + fire-trail steps (before the arrow is shot). */
-function boardAfterMove(board: Board, from: Position, to: Position, player: PlayerId): Cell[][] {
+function boardAfterMove(board: Board, from: Position, to: Position, player: PlayerId, burnOrigin = true): Cell[][] {
   const next = cloneBoard(board);
-  next[from.row]![from.col] = 'FIRE';
+  next[from.row]![from.col] = burnOrigin ? 'FIRE' : 'EMPTY';
   next[to.row]![to.col] = player;
   return next;
 }
@@ -258,14 +276,14 @@ function boardAfterMove(board: Board, from: Position, to: Position, player: Play
 /** Every legal complete turn (move + shot) available to `player`. */
 export function getValidActions(state: GameState, player: PlayerId = state.currentPlayer): MoveAction[] {
   if (state.phase !== 'PLAYING') return [];
-  return getValidActionsOnBoard(state.board, player);
+  return getValidActionsOnBoard(state.board, player, burnsOrigin(state));
 }
 
-export function getValidActionsOnBoard(board: Board, player: PlayerId): MoveAction[] {
+export function getValidActionsOnBoard(board: Board, player: PlayerId, burnOrigin = true): MoveAction[] {
   const actions: MoveAction[] = [];
   for (const from of getPlayerPieces(board, player)) {
     for (const to of getQueenReachable(board, from)) {
-      const afterMove = boardAfterMove(board, from, to, player);
+      const afterMove = boardAfterMove(board, from, to, player, burnOrigin);
       for (const shoot of getQueenReachable(afterMove, to)) {
         actions.push({ from, to, shoot });
       }
@@ -274,10 +292,15 @@ export function getValidActionsOnBoard(board: Board, player: PlayerId): MoveActi
   return actions;
 }
 
-/** Fast check (early exit) for whether `player` can make at least one complete turn. */
-export function hasValidAction(board: Board, player: PlayerId): boolean {
+/**
+ * Fast check (early exit) for whether `player` can make at least one complete turn.
+ * Without the fire trail (`burnOrigin = false`) the vacated square stays empty,
+ * so any legal move also leaves a shot back to it.
+ */
+export function hasValidAction(board: Board, player: PlayerId, burnOrigin = true): boolean {
   for (const from of getPlayerPieces(board, player)) {
     for (const to of getQueenReachable(board, from)) {
+      if (!burnOrigin) return true;
       const afterMove = boardAfterMove(board, from, to, player);
       // After moving, `from` is FIRE, so any free neighbour of `to` means a shot exists.
       for (const [dr, dc] of QUEEN_DIRECTIONS) {
@@ -303,8 +326,8 @@ export function validateAction(state: GameState, action: MoveAction): string | n
   if (getCell(board, from) !== currentPlayer) return `Origin square does not hold a ${currentPlayer} piece.`;
   if (!isQueenReachable(board, from, to)) return 'Move destination is not reachable by an unobstructed Queen move.';
 
-  // Step 2: trail (origin becomes FIRE) – applied before validating the shot.
-  const afterMove = boardAfterMove(board, from, to, currentPlayer);
+  // Step 2: trail (origin becomes FIRE, unless standard Amazons rules) – applied before validating the shot.
+  const afterMove = boardAfterMove(board, from, to, currentPlayer, burnsOrigin(state));
 
   // Step 3: shoot
   if (!isQueenReachable(afterMove, to, shoot)) return 'Arrow target is not reachable by an unobstructed Queen shot.';
@@ -330,13 +353,14 @@ function resolveTurnOrder(
   activePlayers: ReadonlyArray<PlayerId>,
   eliminated: ReadonlyArray<PlayerId>,
   mover: PlayerId,
+  burnOrigin = true,
 ): Pick<GameState, 'activePlayers' | 'eliminated' | 'currentPlayer' | 'status' | 'winner'> {
   const moverIndex = players.indexOf(mover);
   const newlyEliminated: PlayerId[] = [];
   // Check opponents in turn order starting after the mover.
   for (let i = 1; i < players.length; i++) {
     const p = players[(moverIndex + i) % players.length]!;
-    if (activePlayers.includes(p) && !hasValidAction(board, p)) newlyEliminated.push(p);
+    if (activePlayers.includes(p) && !hasValidAction(board, p, burnOrigin)) newlyEliminated.push(p);
   }
   const stillActive = activePlayers.filter((p) => !newlyEliminated.includes(p));
   const allEliminated = [...eliminated, ...newlyEliminated];
@@ -366,10 +390,11 @@ export function applyAction(state: GameState, action: MoveAction): GameState {
   if (error !== null) throw new GameRuleError(error);
 
   const { from, to, shoot } = action;
-  const board = boardAfterMove(state.board, from, to, state.currentPlayer); // steps 1 + 2
+  const burn = burnsOrigin(state);
+  const board = boardAfterMove(state.board, from, to, state.currentPlayer, burn); // steps 1 + 2
   board[shoot.row]![shoot.col] = 'FIRE'; // step 3
 
-  const turn = resolveTurnOrder(board, state.players, state.activePlayers, state.eliminated, state.currentPlayer);
+  const turn = resolveTurnOrder(board, state.players, state.activePlayers, state.eliminated, state.currentPlayer, burn);
   return {
     ...state,
     ...turn,
@@ -439,8 +464,9 @@ function startBattle(
   board: Board,
   players: ReadonlyArray<PlayerId>,
   firstMover: PlayerId,
+  burnOrigin = true,
 ): Pick<GameState, 'activePlayers' | 'eliminated' | 'currentPlayer' | 'status' | 'winner'> {
-  const active = players.filter((p) => hasValidAction(board, p));
+  const active = players.filter((p) => hasValidAction(board, p, burnOrigin));
   const eliminated = players.filter((p) => !active.includes(p));
   if (active.length <= 1) {
     const winner = active[0] ?? null;
@@ -477,7 +503,7 @@ export function placePiece(state: GameState, pos: Position): GameState {
   if (placementIndex < state.placementOrder.length) {
     return { ...state, board, pieces, placementIndex, currentPlayer: state.placementOrder[placementIndex]! };
   }
-  return { ...state, board, pieces, placementIndex, phase: 'PLAYING', ...startBattle(board, state.players, placer) };
+  return { ...state, board, pieces, placementIndex, phase: 'PLAYING', ...startBattle(board, state.players, placer, burnsOrigin(state)) };
 }
 
 /** Non-throwing variant of `placePiece`. */
@@ -504,6 +530,7 @@ export function createStateFromBoard(
   players: ReadonlyArray<PlayerId>,
   currentPlayer: PlayerId = players[0] ?? 'P1',
   piecesPerPlayer = 0,
+  burnOriginSquare = true,
 ): GameState {
   const size = board.length;
   if (!isBoardSize(size) || board.some((row) => row.length !== size)) {
@@ -522,10 +549,11 @@ export function createStateFromBoard(
     placementIndex: 0,
     board: cloneBoard(board),
     players: [...players],
-    ...startBattle(board, players, currentPlayer),
+    ...startBattle(board, players, currentPlayer, burnOriginSquare),
     turnNumber: 0,
     lastAction: null,
     pieces: assignPieceIds(board),
+    ...(burnOriginSquare ? {} : { burnOriginSquare: false }),
   };
 }
 
@@ -563,6 +591,7 @@ export function createGame(config: GameConfig, random: () => number = Math.rando
     turnNumber: 0,
     lastAction: null,
     pieces: [],
+    ...(config.burnOriginSquare === false ? { burnOriginSquare: false } : {}),
   };
   if ((config.placementMode ?? 'MANUAL') === 'MANUAL') return draft;
 

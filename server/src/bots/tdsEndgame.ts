@@ -136,6 +136,8 @@ export function createTdsEndgame(): ResearchBot {
         const fill = bestFillAction(fb, me, clock);
         return {
           action: fill.action,
+          searchNodes: fill.nodes,
+          simulations: null,
           reasoning:
             `All our subgames are cold (no contest): single-agent filling, ${actionName(fb, fill.action)}. ` +
             statLine([['Fill', `${fill.turns} turns${fill.proven ? ' (optimal)' : ''}`], ['nodes', fill.nodes], ['', `${rs.length} subgames`]]),
@@ -181,6 +183,7 @@ export function createTdsEndgame(): ResearchBot {
         },
         Math.sqrt(2) / 2,
         prng(fb.hashHi ^ (me * 0x85ebca6b)),
+        input.options.disableMoveGroups === true,
       );
       // Hotstrat: the root only considers moves into the hottest subgame.
       const mres = mcts.run(me, clock.slice(0.6), (pair) => comp[(pair >>> 8) & 0xff] === hotId);
@@ -227,6 +230,8 @@ export function createTdsEndgame(): ResearchBot {
       const cold = temps.length - 1;
       return {
         action,
+        simulations: mres.simulations,
+        searchNodes: clock.totalNodes(),
         reasoning:
           `Hotstrat: hottest subgame ${cellName(fb, hot.region.cells[0]!)}… (${hot.region.cells.length} sq, ` +
           `temperature ${hot.temperature.toFixed(1)} = (L ${hot.left} − R ${hot.right})/2${cold ? `; ${cold} cooler contested subgame(s)` : ''}) → ` +

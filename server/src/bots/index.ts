@@ -10,7 +10,7 @@ import { createAnkyRelTerritory } from './ankyRelTerritory.js';
 import { createArrowLsg } from './arrowLsg.js';
 import { createCampyaLibertyMc } from './campyaLibertyMc.js';
 import { createCgtSubgame } from './cgtSubgame.js';
-import type { ResearchBot } from './common.js';
+import type { BotOptions, ResearchBot } from './common.js';
 import { Clock, FastBoard, Timeout, slotOf } from './evalUtils.js';
 import { createGuoPhasedUct } from './guoPhasedUct.js';
 import { createMgPeoMcts } from './mgPeoMcts.js';
@@ -56,29 +56,44 @@ export function findResearchBot(id: string): ResearchBot | undefined {
   return RESEARCH_BOTS.find((b) => b.id === id);
 }
 
+/** Extra per-turn settings (benchmark ablations and deterministic node budgets). */
+export interface ResearchRunOptions {
+  /** Ablation switches (all default to off). */
+  readonly options?: BotOptions;
+  /**
+   * Optional search-node budget. When it runs out before the time budget the
+   * search is fully deterministic (same position + options → same decision).
+   */
+  readonly nodeBudget?: number | null;
+}
+
 /**
  * Decides one turn for `state.currentPlayer` with a research bot (synchronous, CPU-bound).
  * The result is validated by the engine; a bot bug falls back to the heuristic with a note.
  */
-export function runResearchBot(state: GameState, botId: string, budgetMs: number): AiDecision {
+export function runResearchBot(state: GameState, botId: string, budgetMs: number, run: ResearchRunOptions = {}): AiDecision {
   const bot = findResearchBot(botId);
   if (!bot) throw new Error(`Unknown research bot "${botId}".`);
   const budget = clampBudget(budgetMs);
-  const clock = Clock.fromBudget(searchDeadlineMs(budget));
+  const clock = Clock.fromBudget(searchDeadlineMs(budget), run.nodeBudget ?? Infinity);
   const fb = FastBoard.fromState(state);
   const me = slotOf(state.currentPlayer);
-  const input = { state, fb, me, clock, budgetMs: budget };
+  const input = { state, fb, me, clock, budgetMs: budget, options: run.options ?? {} };
+  const stats = (r: { simulations?: number | null; searchNodes?: number | null }) => ({
+    simulations: r.simulations ?? null,
+    searchNodes: r.searchNodes ?? clock.totalNodes(),
+  });
 
   if (state.phase === 'PLACEMENT') {
     try {
       const r = bot.place(input);
       const placement = fb.toPosition(r.cell);
-      if (validatePlacement(state, placement) === null) return { kind: 'placement', placement, reasoning: r.reasoning, modelUsed: bot.id };
+      if (validatePlacement(state, placement) === null) return { kind: 'placement', placement, reasoning: r.reasoning, modelUsed: bot.id, searchStats: stats(r) };
       throw new Error('illegal placement');
     } catch (err) {
       const p = heuristicPlacement(state) ?? getValidPlacements(state)[0];
       if (!p) throw new Error('No legal placement available.', { cause: err });
-      return { kind: 'placement', placement: p, reasoning: `(${bot.label}: ${describe(err)}; heuristic placement)`, modelUsed: 'offline:heuristic' };
+      return { kind: 'placement', placement: p, reasoning: `(${bot.label}: ${describe(err)}; heuristic placement)`, modelUsed: 'offline:heuristic', searchStats: { simulations: null, searchNodes: clock.totalNodes() } };
     }
   }
   try {
@@ -86,12 +101,12 @@ export function runResearchBot(state: GameState, botId: string, budgetMs: number
     if (r.action < 0) throw new Error('no action found');
     const move = fb.toAction(r.action);
     // `fb` is restored after search; validate against the real engine state.
-    if (validateAction(state, move) === null) return { kind: 'move', move, reasoning: r.reasoning, modelUsed: bot.id };
+    if (validateAction(state, move) === null) return { kind: 'move', move, reasoning: r.reasoning, modelUsed: bot.id, searchStats: stats(r) };
     throw new Error('illegal action');
   } catch (err) {
     const move = heuristicAction(state) ?? getValidActions(state)[0];
     if (!move) throw new Error('Current player has no legal action.', { cause: err });
-    return { kind: 'move', move, reasoning: `(${bot.label}: ${describe(err)}; heuristic move)`, modelUsed: 'offline:heuristic' };
+    return { kind: 'move', move, reasoning: `(${bot.label}: ${describe(err)}; heuristic move)`, modelUsed: 'offline:heuristic', searchStats: { simulations: null, searchNodes: clock.totalNodes() } };
   }
 }
 

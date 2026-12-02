@@ -57,10 +57,22 @@ export interface AiTurnRequest {
   modelId: string;
 }
 
+/** Structured search statistics of a research-bot decision (null = not applicable). */
+export interface SearchStats {
+  /** Monte-Carlo simulations / playouts (MCTS bots), otherwise null. */
+  simulations: number | null;
+  /** Search nodes visited (alpha-beta nodes, MCTS iterations, fill nodes, placement evaluations). */
+  searchNodes: number | null;
+}
+
 /** What was decided, and by which bot (e.g. `offline:heuristic` after a fallback). */
-export type AiDecision =
+export type AiDecision = (
   | { kind: 'placement'; placement: Position; reasoning: string; modelUsed: string }
-  | { kind: 'move'; move: MoveAction; reasoning: string; modelUsed: string };
+  | { kind: 'move'; move: MoveAction; reasoning: string; modelUsed: string }
+) & {
+  /** Research bots only. */
+  searchStats?: SearchStats;
+};
 
 /** `POST /api/ai-turn` response body. */
 export type AiTurnResponse = AiDecision & {

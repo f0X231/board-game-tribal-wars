@@ -213,6 +213,8 @@ export function createCgtSubgame(): ResearchBot {
         const fill = bestFillAction(fb, me, clock);
         return {
           action: fill.action,
+          searchNodes: fill.nodes,
+          simulations: null,
           reasoning:
             `No contested area left for us — proof-oriented territory filling: ${actionName(fb, fill.action)}. ` +
             statLine([['Fill', `${fill.turns} turns${fill.proven ? ' (optimal)' : ''}`], ['nodes', fill.nodes], ['', summary]]),
