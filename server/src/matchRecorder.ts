@@ -39,8 +39,8 @@ export class MatchStore {
     }
   }
 
-  /** Summaries of all recorded matches, newest first. Unreadable files are skipped. */
-  async list(): Promise<MatchSummary[]> {
+  /** Every recorded match, newest first. Unreadable files are skipped. */
+  async loadAll(): Promise<MatchTelemetry[]> {
     let names: string[];
     try {
       names = await readdir(this.dir);
@@ -48,12 +48,17 @@ export class MatchStore {
       if (err instanceof Error && 'code' in err && err.code === 'ENOENT') return [];
       throw err;
     }
-    const summaries: MatchSummary[] = [];
+    const all: MatchTelemetry[] = [];
     for (const name of names) {
       if (!name.endsWith('.json')) continue;
       const match = await this.load(name.slice(0, -'.json'.length)).catch(() => null);
-      if (match?.summary) summaries.push(match.summary);
+      if (match?.summary) all.push(match);
     }
-    return summaries.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+    return all.sort((a, b) => b.summary.startedAt.localeCompare(a.summary.startedAt));
+  }
+
+  /** Summaries of all recorded matches, newest first. Unreadable files are skipped. */
+  async list(): Promise<MatchSummary[]> {
+    return (await this.loadAll()).map((m) => m.summary);
   }
 }

@@ -13,7 +13,7 @@ import {
   type PlayerId,
 } from "@shared/gameEngine";
 import { CUSTOM_MODEL_ID_PATTERN, type LlmProvider, type ModelInfo, type ModelsResponse } from "@shared/apiTypes";
-import { API_URL, LOCAL_BOTS, fetchModels } from "@/lib/api";
+import { API_URL, LOCAL_BOTS, archiveExportUrl, fetchArchiveCount, fetchModels } from "@/lib/api";
 import { AI_DELAY_OPTIONS, HUMAN, type MatchConfig, type SlotController } from "@/lib/matchConfig";
 import { TRIBES } from "@/lib/tribes";
 import { Totem } from "./art";
@@ -36,7 +36,8 @@ function groupLabel(provider: ModelInfo["provider"], catalog: ModelsResponse | n
   if (provider === "offline") return "Built-in Offline Bots";
   if (provider === "research") return `Research Algorithms (${catalog?.models.filter((m) => m.provider === "research").length ?? 0} Papers)`;
   const d = catalog?.discovery?.[provider];
-  const kind = !d || d.status === "live" ? "Live Free Models" : d.status === "fallback" ? "Curated list · discovery offline" : "needs API key";
+  const kind =
+    !d || d.status === "live" ? "Live Free Models" : d.status === "fallback" ? "Curated list · discovery offline" : d.status === "disabled" ? "disabled" : "needs API key";
   return `${PROVIDER_LABEL[provider]} (${kind})`;
 }
 
@@ -153,7 +154,7 @@ function SeatPicker({
               </optgroup>
             );
           })}
-          {catalog && (
+          {catalog && (catalog.providers.groq || catalog.providers.openrouter || isCustom) && (
             <optgroup label="Custom">
               {isCustom && slot.type === "ai" && <option value={slot.modelId}>✎ {slot.modelId}</option>}
               <option value={CUSTOM}>✎ Custom model ID…</option>
@@ -219,19 +220,60 @@ function Segmented<T extends string | number>({
 
 /** One-line summary of what the server discovered. */
 function CatalogStatus({ catalog }: { catalog: ModelsResponse }) {
-  const parts = (["groq", "openrouter"] as const).map((p) => {
+  const providers = (["groq", "openrouter"] as const).filter((p) => catalog.discovery?.[p]?.status !== "disabled");
+  // Both LLM providers switched off on the server (production default): built-in and research bots only.
+  if (providers.length === 0) return <>AI Arena server online. Built-in and research bots are ready.</>;
+  const parts = providers.map((p) => {
     const d = catalog.discovery?.[p];
     if (!catalog.providers[p] || d?.status === "no-key") return `${PROVIDER_LABEL[p]}: no API key`;
     if (!d) return `${PROVIDER_LABEL[p]}: ready`;
     if (d.status === "live") return `${PROVIDER_LABEL[p]}: ${d.count} live free models`;
     return `${PROVIDER_LABEL[p]}: discovery failed (${d.error ?? "unknown"}), curated list`;
   });
-  const anyKey = catalog.providers.groq || catalog.providers.openrouter;
+  const anyKey = providers.some((p) => catalog.providers[p]);
   return (
     <>
       AI Arena server online. {parts.join(" · ")}.
       {!anyKey && " Add GROQ_API_KEY or OPENROUTER_API_KEY to server/.env to unlock LLM models."}
     </>
+  );
+}
+
+/**
+ * "Research Archive": shown only when the server's archive is public (local research
+ * setups). In production `GET /api/matches` answers 403, so the bar stays hidden.
+ */
+function ResearchArchiveBar() {
+  const [count, setCount] = useState<number | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchArchiveCount(controller.signal).then((n) => {
+      if (!controller.signal.aborted) setCount(n);
+    });
+    return () => controller.abort();
+  }, []);
+  if (count === null) return null;
+  return (
+    <div className="mt-6 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-ink/30 bg-white/20 px-3 py-2">
+      <p className="text-xs text-ink/75">
+        <span className="font-display font-bold uppercase tracking-[0.2em] text-ink/80">Research Archive</span> · {count} recorded{" "}
+        {count === 1 ? "match" : "matches"}
+      </p>
+      {count > 0 && (
+        <div className="flex gap-2">
+          {(["json", "csv"] as const).map((format) => (
+            <a
+              key={format}
+              href={archiveExportUrl(format)}
+              download
+              className="rounded-md border border-ink/30 bg-white/30 px-2.5 py-1 text-xs font-bold text-ink transition hover:border-[#7c2d12]/70 hover:bg-white/50"
+            >
+              Export All ({format.toUpperCase()})
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -420,6 +462,7 @@ export function Lobby({ initial, onStart }: LobbyProps) {
         >
           Begin the Ritual
         </button>
+        <ResearchArchiveBar />
       </section>
       <div className="scroll-rod mx-[-12px] h-5 rounded-full" />
     </div>

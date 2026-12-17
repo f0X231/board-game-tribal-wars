@@ -93,8 +93,11 @@ process.env.GROQ_API_KEY = 'test-key';
 process.env.GROQ_BASE_URL = `http://127.0.0.1:${port}/v1`;
 process.env.OPENROUTER_API_KEY = '';
 process.env.LLM_TIMEOUT_MS = '700';
+// Production defaults for the public-API feature flags (CLI paths ignore them).
+process.env.ENABLE_GROQ = 'false';
+process.env.ENABLE_OPENROUTER = 'false';
 
-const { chooseAiTurn, parseChoice, AiRequestError, requestProfiles } = await import('../src/aiService.js');
+const { chooseAiTurn, parseChoice, AiRequestError, requestProfiles, assertProviderEnabled } = await import('../src/aiService.js');
 const models = await import('../src/models.js');
 const { parseGameState } = await import('../src/stateValidation.js');
 const engine = await import('../../shared/gameEngine.js');
@@ -296,6 +299,26 @@ await test('catalog: live discovery, 15-min cache, ?refresh, curated fallback wh
   assert(modelsCalls === calls, `cache not used (${modelsCalls - calls} extra calls)`);
   assert(models.resolveModel('groq:brand-new-model')?.source === 'custom', 'custom ids accepted');
   assert(models.resolveModel('groq:bad id with spaces') === null, 'invalid custom id rejected');
+});
+await test('feature flags: ENABLE_GROQ/ENABLE_OPENROUTER=false hide providers from the public catalog and 403 their turns', async () => {
+  const pub = await models.getModelCatalog({ respectFeatureFlags: true });
+  assert(!pub.models.some((m) => m.provider === 'groq' || m.provider === 'openrouter'), 'LLM models listed while disabled');
+  assert(pub.models.filter((m) => m.provider === 'research').length === 9, 'research bots missing');
+  assert(pub.models.some((m) => m.id === 'offline:heuristic'), 'offline:heuristic missing');
+  assert(!pub.providers.groq && !pub.providers.openrouter, JSON.stringify(pub.providers));
+  assert(pub.discovery?.groq.status === 'disabled' && pub.discovery.openrouter.status === 'disabled', JSON.stringify(pub.discovery));
+  for (const id of ['groq:openai/gpt-oss-120b', 'openrouter:openrouter/free', 'groq:brand-new-model']) {
+    let status = 0;
+    try {
+      assertProviderEnabled(id);
+    } catch (err) {
+      status = err instanceof AiRequestError ? err.status : -1;
+    }
+    assert(status === 403, `${id}: status ${status}`);
+  }
+  for (const id of ['offline:heuristic', 'research:arrow-lsg', 'groqx']) assertProviderEnabled(id); // never blocked
+  // CLI scripts (no flag option) still see and can use the provider.
+  assert((await models.getModelCatalog()).models.some((m) => m.provider === 'groq'), 'CLI catalog lost groq');
 });
 await test('request profiles: no response_format; reasoning disabled/capped/low per provider', () => {
   const p = (id: string) => requestProfiles(models.resolveModel(id)!);

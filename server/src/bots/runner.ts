@@ -6,6 +6,7 @@
 import { Worker } from 'node:worker_threads';
 import type { GameState } from '../../../shared/gameEngine.js';
 import type { AiDecision } from '../../../shared/apiTypes.js';
+import { config } from '../config.js';
 import { HARD_CEILING_MS, clampBudget, runResearchBot, type ResearchRunOptions } from './index.js';
 import type { BotJob } from './worker.js';
 
@@ -16,9 +17,18 @@ interface PoolWorker {
   busy: boolean;
 }
 
-let poolSize = 2;
+interface Waiter {
+  resolve: (w: PoolWorker) => void;
+  reject: (err: unknown) => void;
+}
+
+/** Max concurrent bot workers: `MAX_CONCURRENT_BOT_WORKERS` (default 2); the benchmark raises it. */
+let poolSize = config.maxConcurrentBotWorkers;
+/** Max turns waiting for a worker (`BOT_QUEUE_LIMIT`, 0 = unlimited); beyond it a turn falls back at once. */
+let queueLimit = config.botQueueLimit;
 const pool: PoolWorker[] = [];
-const waiting: Array<() => void> = [];
+/** FIFO queue of turns waiting for a worker: a freed worker is handed straight to the oldest waiter. */
+const waiting: Waiter[] = [];
 let nextId = 1;
 let workersUnavailable = false;
 
@@ -39,42 +49,81 @@ function spawn(): PoolWorker {
   return w;
 }
 
-async function acquire(): Promise<PoolWorker> {
-  for (;;) {
-    const free = pool.find((w) => !w.busy);
-    if (free) {
-      free.busy = true;
-      return free;
-    }
-    if (pool.length < poolSize) {
+class QueueFullError extends Error {}
+
+/** Takes an idle worker, spawns one below the limit, or waits in FIFO order. */
+function acquire(): Promise<PoolWorker> {
+  const free = pool.find((w) => !w.busy);
+  if (free) {
+    free.busy = true;
+    return Promise.resolve(free);
+  }
+  if (pool.length < poolSize) {
+    try {
       const w = spawn();
       w.busy = true;
       pool.push(w);
-      return w;
+      return Promise.resolve(w);
+    } catch (err) {
+      return Promise.reject(err);
     }
-    await new Promise<void>((resolve) => waiting.push(resolve));
+  }
+  if (queueLimit > 0 && waiting.length >= queueLimit) return Promise.reject(new QueueFullError('bot queue full'));
+  return new Promise<PoolWorker>((resolve, reject) => waiting.push({ resolve, reject }));
+}
+
+/** Spawns workers for queued turns while the pool is below its limit. */
+function fillFromQueue(): void {
+  while (waiting.length > 0 && pool.length < poolSize) {
+    const waiter = waiting.shift()!;
+    try {
+      const w = spawn();
+      w.busy = true;
+      pool.push(w);
+      waiter.resolve(w);
+    } catch (err) {
+      waiter.reject(err);
+    }
   }
 }
 
 function release(w: PoolWorker): void {
-  w.busy = false;
-  waiting.shift()?.();
+  if (pool.length > poolSize) {
+    // The pool was shrunk: retire this worker instead of reusing it.
+    replace(w);
+    return;
+  }
+  const next = waiting.shift();
+  if (next) next.resolve(w); // stays busy: handed over directly, so nobody can jump the queue
+  else w.busy = false;
 }
 
 function replace(w: PoolWorker): void {
   void w.worker.terminate();
   const i = pool.indexOf(w);
   if (i >= 0) pool.splice(i, 1);
-  waiting.shift()?.();
+  fillFromQueue();
 }
 
 /**
- * Sets the number of bot worker threads (default 2; the benchmark raises it to
- * its `--concurrency`). Shrinking only takes effect as idle workers retire.
+ * Sets the number of bot worker threads (default `MAX_CONCURRENT_BOT_WORKERS`; the
+ * benchmark raises it to its `--concurrency`). Shrinking takes effect as busy workers finish.
  */
 export function setResearchPoolSize(n: number): void {
   poolSize = Math.max(1, Math.min(64, Math.floor(n)));
-  for (let i = 0; i < poolSize; i++) waiting.shift()?.();
+  // Busy workers above the new limit retire in release(); idle ones go now.
+  for (const w of pool.filter((x) => !x.busy).slice(0, Math.max(0, pool.length - poolSize))) replace(w);
+  fillFromQueue();
+}
+
+/** Sets the maximum number of queued turns (0 = unlimited). */
+export function setResearchQueueLimit(n: number): void {
+  queueLimit = Math.max(0, Math.floor(n));
+}
+
+/** Current pool usage (for logs / health checks). */
+export function researchPoolStats(): { size: number; limit: number; busy: number; queued: number; queueLimit: number } {
+  return { size: pool.length, limit: poolSize, busy: pool.filter((w) => w.busy).length, queued: waiting.length, queueLimit };
 }
 
 export interface ResearchTurn {
@@ -112,7 +161,8 @@ export async function runResearchTurn(state: GameState, botId: string, budgetMs:
   let w: PoolWorker;
   try {
     w = await acquire();
-  } catch {
+  } catch (err) {
+    if (err instanceof QueueFullError) return turn(null, 'server busy (bot queue full)', 0);
     workersUnavailable = true;
     return inProcess(state, botId, budget, run);
   }

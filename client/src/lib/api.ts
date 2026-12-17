@@ -2,8 +2,11 @@ import type { AiTurnResponse, ApiError, ModelInfo, ModelsResponse } from "@share
 import type { GameState } from "@shared/gameEngine";
 import type { MatchTelemetry } from "@shared/telemetry";
 
-/** Public base URL of the AI Arena server (not a secret; API keys stay on the server). */
-export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000").replace(/\/$/, "");
+/**
+ * Public base URL of the AI Arena server, e.g. `https://tribal-wars-api.onrender.com` on Vercel
+ * (set NEXT_PUBLIC_API_URL; not a secret, API keys stay on the server). Inlined at build time.
+ */
+export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000").replace(/\/$/, "");
 
 /** Client-side cap on one AI turn request (server already caps LLM calls at ~10s). */
 const AI_TURN_TIMEOUT_MS = 15_000;
@@ -35,8 +38,11 @@ export async function requestAiTurn(state: GameState, modelId: string, signal: A
   return (await res.json()) as AiTurnResponse;
 }
 
-/** Saves a completed match to the server's research archive (the server re-derives all metrics). */
-export async function submitMatch(match: MatchTelemetry, signal?: AbortSignal): Promise<"saved" | "duplicate"> {
+/**
+ * Saves a completed match to the server's research archive (the server re-derives all metrics).
+ * `"disabled"`: the server runs with AUTO_SAVE_MATCHES=false and stored nothing.
+ */
+export async function submitMatch(match: MatchTelemetry, signal?: AbortSignal): Promise<"saved" | "duplicate" | "disabled"> {
   const res = await fetch(`${API_URL}/api/matches`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -48,5 +54,27 @@ export async function submitMatch(match: MatchTelemetry, signal?: AbortSignal): 
     const body = (await res.json().catch(() => null)) as ApiError | null;
     throw new Error(body?.error ?? `Server responded ${res.status}`);
   }
-  return "saved";
+  const body = (await res.json().catch(() => null)) as { saved?: boolean } | null;
+  return body?.saved === false ? "disabled" : "saved";
+}
+
+/**
+ * Size of the server's research archive, or `null` when it is not public (403 in
+ * production / ADMIN_API_SECRET set) or the server is unreachable. The browser never
+ * holds the admin secret, so the archive is only reachable on an open local server.
+ */
+export async function fetchArchiveCount(signal?: AbortSignal): Promise<number | null> {
+  try {
+    const res = await fetch(`${API_URL}/api/matches`, { signal });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { count?: unknown };
+    return typeof body.count === "number" ? body.count : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Download URL of the whole archive (`format` json or csv), served as an attachment. */
+export function archiveExportUrl(format: "json" | "csv"): string {
+  return `${API_URL}/api/matches/export-all?format=${format}`;
 }

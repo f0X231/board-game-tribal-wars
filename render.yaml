@@ -1,0 +1,47 @@
+# Render Blueprint for the Tribal Wars API (/server). See DEPLOYMENT.md.
+# The server build compiles ../shared too, so the service runs from the repo root
+# (no rootDir) and every command changes into /server itself.
+services:
+  - type: web
+    name: tribal-wars-api
+    runtime: node
+    plan: free # starter or higher for always-on and a persistent disk
+    region: singapore
+    branch: main
+    # --include=dev: TypeScript is a devDependency, and NODE_ENV=production would skip it.
+    # `npm run build` (tsc) emits dist/server/src/** including bots/worker.js and dist/shared/**.
+    buildCommand: cd server && npm ci --include=dev && npm run build
+    startCommand: cd server && npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_ENV
+        value: production
+      # Render's proxy sits in front of the app: needed for per-IP rate limiting.
+      - key: TRUST_PROXY
+        value: "1"
+      # Your Vercel URL(s), comma-separated, no trailing slash. Fill in on the dashboard.
+      - key: CORS_ORIGINS
+        sync: false
+      # External LLM providers stay off in production (research + offline bots only).
+      - key: ENABLE_GROQ
+        value: "false"
+      - key: ENABLE_OPENROUTER
+        value: "false"
+      - key: BOT_TIME_BUDGET_MS
+        value: "1000"
+      - key: MAX_CONCURRENT_BOT_WORKERS
+        value: "2"
+      - key: BOT_QUEUE_LIMIT
+        value: "16"
+      - key: RATE_LIMIT_PER_MINUTE
+        value: "120"
+      - key: AUTO_SAVE_MATCHES
+        value: "false"
+      - key: MATCH_DATA_DIR
+        value: ./data/prod-matches
+      # Random secret for the research archive endpoints (x-admin-secret header).
+      - key: ADMIN_API_SECRET
+        generateValue: true

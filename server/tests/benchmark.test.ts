@@ -13,6 +13,8 @@
  */
 process.env.GROQ_API_KEY = '';
 process.env.OPENROUTER_API_KEY = '';
+process.env.MAX_CONCURRENT_BOT_WORKERS = '';
+process.env.BOT_QUEUE_LIMIT = '';
 
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, appendFileSync } from 'node:fs';
 import os from 'node:os';
@@ -34,7 +36,7 @@ const { legalActionCount } = await import('../src/benchmark/spatial.js');
 const { mulberry32 } = await import('../src/benchmark/rng.js');
 const { Clock, FastBoard, slotOf } = await import('../src/bots/evalUtils.js');
 const { RESEARCH_BOTS, runResearchBot } = await import('../src/bots/index.js');
-const { runResearchTurn, shutdownResearchWorkers } = await import('../src/bots/runner.js');
+const { runResearchTurn, shutdownResearchWorkers, setResearchPoolSize, setResearchQueueLimit, researchPoolStats } = await import('../src/bots/runner.js');
 
 let passed = 0;
 const failures: string[] = [];
@@ -286,6 +288,36 @@ await test('runResearchTurn returns structured thinkTimeMs / simulations / searc
   assert(typeof mcts.searchNodes === 'number' && mcts.searchNodes > 0, 'MCTS nodes');
   const ab = await runResearchTurn(st, 'research:arrow-lsg', 150);
   assert(ab.simulations === null && typeof ab.searchNodes === 'number' && ab.searchNodes > 0, `alpha-beta stats ${ab.simulations}/${ab.searchNodes}`);
+});
+
+await test('worker pool: MAX_CONCURRENT_BOT_WORKERS limit, FIFO queue order, BOT_QUEUE_LIMIT overflow -> fallback', async () => {
+  const before = researchPoolStats();
+  assert(before.limit === 2, `default pool limit ${before.limit} (MAX_CONCURRENT_BOT_WORKERS default 2)`);
+  try {
+    setResearchPoolSize(1);
+    setResearchQueueLimit(2);
+    const st = initialState(scenarios[5]!, 'tribal-wars');
+    const order: number[] = [];
+    let maxBusy = 0;
+    const jobs = [0, 1, 2].map((i) =>
+      runResearchTurn(st, 'research:arrow-lsg', 120).then((r) => {
+        order.push(i);
+        return r;
+      }),
+    );
+    const stats = researchPoolStats();
+    maxBusy = Math.max(maxBusy, stats.busy);
+    assert(stats.queued === 2 && stats.limit === 1, `queued ${stats.queued}, limit ${stats.limit}`);
+    const overflow = await runResearchTurn(st, 'research:arrow-lsg', 120); // queue already holds 2
+    assert(overflow.decision === null && overflow.error === 'server busy (bot queue full)', `overflow: ${overflow.error}`);
+    const results = await Promise.all(jobs);
+    assert(results.every((r) => r.decision !== null), 'queued turn lost');
+    assert(JSON.stringify(order) === '[0,1,2]', `not FIFO: ${order.join(',')}`);
+    assert(maxBusy <= 1 && researchPoolStats().size <= 1, 'pool exceeded its limit');
+  } finally {
+    setResearchPoolSize(before.limit);
+    setResearchQueueLimit(before.queueLimit);
+  }
 });
 
 await test('ablation flags: parsing, validation and effect on the bots', () => {

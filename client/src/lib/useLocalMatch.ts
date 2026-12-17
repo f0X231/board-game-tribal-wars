@@ -332,7 +332,8 @@ function matchMeta(config: MatchConfig, game: GameState, rec: Recording): MatchM
   };
 }
 
-export type SaveStatus = "idle" | "saving" | "saved" | "offline";
+/** `disabled`: the server has AUTO_SAVE_MATCHES off, so the match is only kept via the export buttons. */
+export type SaveStatus = "idle" | "saving" | "saved" | "disabled" | "offline";
 
 const newMatchId = () => createMatchId(new Date(), Math.random);
 
@@ -448,7 +449,7 @@ export function useLocalMatch(initialConfig: MatchConfig) {
     () => (game.status === "FINISHED" ? buildMatchTelemetry(matchMeta(config, game, rec), rec.events, game) : null),
     [game, config, rec],
   );
-  const [save, setSave] = useState<{ matchId: string; status: "saved" | "offline"; error?: string } | null>(null);
+  const [save, setSave] = useState<{ matchId: string; status: "saved" | "disabled" | "offline"; error?: string } | null>(null);
   const submitted = useRef(new Set<string>());
 
   // Auto-submit each finished match once (the server replays and re-derives every metric).
@@ -457,7 +458,7 @@ export function useLocalMatch(initialConfig: MatchConfig) {
     const matchId = telemetry.matchId;
     submitted.current.add(matchId);
     submitMatch(telemetry)
-      .then(() => setSave({ matchId, status: "saved" }))
+      .then((r) => setSave({ matchId, status: r === "disabled" ? "disabled" : "saved" }))
       .catch((err: unknown) => setSave({ matchId, status: "offline", error: err instanceof Error ? err.message : "server unreachable" }));
   }, [telemetry]);
 

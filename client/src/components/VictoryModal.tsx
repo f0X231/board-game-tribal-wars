@@ -11,7 +11,8 @@ import { FireToken, Totem } from "./art";
 const SAVE_TEXT: Record<SaveStatus, string> = {
   idle: "",
   saving: "Saving to the research archive…",
-  saved: "✓ Saved to the research archive (server/data/matches)",
+  saved: "✓ Saved to the research archive",
+  disabled: "Server archive is off. Use the export buttons to keep this match.",
   offline: "Server unreachable: not archived. Use the export buttons to keep this match.",
 };
 

@@ -114,6 +114,23 @@ const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const strings = (v: unknown): string[] | null => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : null);
 
+/** `ENABLE_GROQ` / `ENABLE_OPENROUTER` feature flags (public API only; CLI scripts ignore them). */
+export function isProviderEnabled(provider: LlmProvider): boolean {
+  return provider === 'groq' ? config.enableGroq : config.enableOpenRouter;
+}
+
+/**
+ * Provider of a `groq:*` / `openrouter:*` model id that is switched off by its feature
+ * flag, otherwise null. Research (`research:*`) and offline bots are never disabled.
+ */
+export function disabledProviderOf(modelId: string): LlmProvider | null {
+  const sep = modelId.indexOf(':');
+  if (sep < 0) return null;
+  const provider = modelId.slice(0, sep);
+  if (provider !== 'groq' && provider !== 'openrouter') return null;
+  return isProviderEnabled(provider) ? null : provider;
+}
+
 function apiKey(provider: LlmProvider): string | null {
   return provider === 'groq' ? config.groqApiKey : config.openRouterApiKey;
 }
@@ -247,16 +264,33 @@ function providerModels(provider: LlmProvider): { list: ModelInfo[]; discovery: 
   };
 }
 
+export interface CatalogOptions {
+  refresh?: boolean;
+  /**
+   * Apply the `ENABLE_GROQ` / `ENABLE_OPENROUTER` flags: a disabled provider is not
+   * contacted, lists no models and reports `providers.<name> = false`. Set by the
+   * HTTP route; CLI research scripts leave it off.
+   */
+  respectFeatureFlags?: boolean;
+}
+
 /** Full catalog for `GET /api/models`: offline bots, research bots, then Groq, then OpenRouter. */
-export async function getModelCatalog(options: { refresh?: boolean } = {}): Promise<ModelsResponse> {
+export async function getModelCatalog(options: CatalogOptions = {}): Promise<ModelsResponse> {
   const refresh = options.refresh === true;
-  await Promise.all([ensureFresh('groq', refresh), ensureFresh('openrouter', refresh)]);
+  const on = (p: LlmProvider) => options.respectFeatureFlags !== true || isProviderEnabled(p);
+  await Promise.all((['groq', 'openrouter'] as const).filter(on).map((p) => ensureFresh(p, refresh)));
   const groq = providerModels('groq');
   const openrouter = providerModels('openrouter');
+  const off: ProviderDiscovery = { status: 'disabled', fetchedAt: null, error: null, count: 0 };
   return {
-    models: [...OFFLINE_MODELS, ...researchModels(), ...groq.list, ...openrouter.list],
-    providers: { offline: true, research: true, groq: config.groqApiKey !== null, openrouter: config.openRouterApiKey !== null },
-    discovery: { groq: groq.discovery, openrouter: openrouter.discovery },
+    models: [...OFFLINE_MODELS, ...researchModels(), ...(on('groq') ? groq.list : []), ...(on('openrouter') ? openrouter.list : [])],
+    providers: {
+      offline: true,
+      research: true,
+      groq: on('groq') && config.groqApiKey !== null,
+      openrouter: on('openrouter') && config.openRouterApiKey !== null,
+    },
+    discovery: { groq: on('groq') ? groq.discovery : off, openrouter: on('openrouter') ? openrouter.discovery : off },
   };
 }
 

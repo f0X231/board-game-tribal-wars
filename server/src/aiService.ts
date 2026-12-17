@@ -21,7 +21,7 @@ import {
   rankPlacements,
 } from '../../shared/aiBots.js';
 import { config } from './config.js';
-import { PROVIDER_BASE_URLS, modelCapabilities, resolveModel, type ModelInfo } from './models.js';
+import { PROVIDER_BASE_URLS, disabledProviderOf, modelCapabilities, resolveModel, type ModelInfo } from './models.js';
 import { runResearchTurn } from './bots/runner.js';
 
 // ---------------------------------------------------------------------------
@@ -271,6 +271,19 @@ function offlineTurn(state: GameState, botId: 'offline:heuristic' | 'offline:ran
   if (!move) throw new AiRequestError('Current player has no legal action.', 422);
   const reasoning = botId === 'offline:random' ? 'Let the spirits decide.' : explainAction(state, move);
   return { kind: 'move', move, reasoning, modelUsed: botId };
+}
+
+/** Message of the 403 answered for a `groq:*` / `openrouter:*` model whose provider flag is off. */
+export const PROVIDER_DISABLED_MESSAGE = 'Provider disabled in production';
+
+/**
+ * Public-API guard for `POST /api/ai-turn`: throws a 403 `AiRequestError` when the
+ * model belongs to a provider switched off by `ENABLE_GROQ` / `ENABLE_OPENROUTER`.
+ * `chooseAiTurn` itself does not check, so the CLI research scripts keep every provider.
+ */
+export function assertProviderEnabled(modelId: string): void {
+  const provider = disabledProviderOf(modelId);
+  if (provider) throw new AiRequestError(PROVIDER_DISABLED_MESSAGE, 403);
 }
 
 export interface ChooseOptions {

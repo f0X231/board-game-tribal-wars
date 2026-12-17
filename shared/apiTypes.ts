@@ -30,8 +30,11 @@ export type LlmProvider = Exclude<AiProvider, 'offline' | 'research'>;
 
 /** How a provider's model list was obtained. */
 export interface ProviderDiscovery {
-  /** `live` = fetched from the provider, `fallback` = discovery failed (curated list), `no-key` = provider disabled. */
-  status: 'live' | 'fallback' | 'no-key';
+  /**
+   * `live` = fetched from the provider, `fallback` = discovery failed (curated list),
+   * `no-key` = API key missing, `disabled` = switched off by the server's ENABLE_GROQ / ENABLE_OPENROUTER flag.
+   */
+  status: 'live' | 'fallback' | 'no-key' | 'disabled';
   /** ISO time of the last successful fetch (null if never). */
   fetchedAt: string | null;
   error: string | null;

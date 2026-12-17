@@ -93,6 +93,17 @@
 - [x] Verified on v1.0: 16 audit checks pass, 2 warnings (one 14,887 s turn with the only fallback, `s083-p19-sw1` turn 25); Bradley-Terry fit matches statsmodels, Holm matches statsmodels, region labelling matches a BFS on 1,500 boards; also runs end to end on a throwaway 1,152-game standard-Amazons set (100 ms budget, deleted afterwards)
 - [ ] Run the benchmark with `--ruleset standard-amazons --version v1.0-amazons`, then `analysis/.venv/bin/python analysis/run_all.py --version v1.0-amazons` for the comparison
 
+## Phase 3.12: Production Hardening (Vercel + Render) — branch `feat/production-hardening`
+- [x] LLM provider feature flags `ENABLE_GROQ` / `ENABLE_OPENROUTER` (default `false`): hidden from `GET /api/models` (`discovery.status: 'disabled'`, no discovery calls), `POST /api/ai-turn` → 403 `Provider disabled in production`; 9 `research:*` bots + offline bots always on; CLI scripts unaffected
+- [x] Worker pool: `MAX_CONCURRENT_BOT_WORKERS` (default 2) with a strict FIFO hand-off queue, `BOT_QUEUE_LIMIT` (default 16, overflow → heuristic fallback), `researchPoolStats()`; `BOT_TIME_BUDGET_MS` stays 3500 locally, 1000 recommended in production
+- [x] Per-IP rate limiting on `/api/*` (`server/src/rateLimit.ts`, no new dependency): `RATE_LIMIT_PER_MINUTE` (default 120) → 429 + `Retry-After`; `/api/health` exempt; `TRUST_PROXY` for Render
+- [x] `AUTO_SAVE_MATCHES` (default `false`): `POST /api/matches` → 200 `{ saved: false, reason: "Auto-save disabled" }`; client shows "Server archive is off" and keeps local JSON/CSV export; `MATCH_DATA_DIR` resolves relative to `/server` (`./data/prod-matches` in production)
+- [x] `CORS_ORIGINS` (comma-separated; `CLIENT_ORIGIN` kept as legacy alias); client `NEXT_PUBLIC_API_URL || 'http://localhost:4000'`; `client/.env.example` (un-ignored in `client/.gitignore`)
+- [x] `ADMIN_API_SECRET` + `x-admin-secret` (constant-time compare) on `GET /api/matches`, new `GET /api/matches/export-all?format=json|csv` and `GET /api/matches/:id/export`; unset → open locally, 403 with `NODE_ENV=production`
+- [x] Lobby "Research Archive" bar (count + Export All JSON/CSV), shown only when `GET /api/matches` answers 200; Custom model ID group hidden when no provider is usable
+- [x] `render.yaml` Blueprint + root `DEPLOYMENT.md` (Render server, Vercel client, env var table, checks)
+- [x] Tests: server 24 + 17 + 35 + 14 (feature flags, admin secret, auto-save off, export-all, CORS, 429, FIFO queue + overflow), shared 34 + 10, simulation 50/50; `tsc --noEmit` clean in all packages; `npm run build` passes in `/server` (dist includes `bots/worker.js`) and `/client`; built server answered a research-bot turn via worker threads
+
 ## Phase 4: Online Multiplayer (`/server` & `/client`)
 - [ ] Implement Socket.IO Room Manager (`create_room`, `join_room`, `start_game`)
 - [ ] Enforce server-authoritative move validation using `/shared/gameEngine.ts`
@@ -102,6 +113,7 @@
 ---
 
 ## Current Focus
+- **Completed:** Phase 3.12 — production hardening for Vercel (client) + Render (server); see `DEPLOYMENT.md`. Next: deploy, then set the real Vercel domain in Render's `CORS_ORIGINS`.
 - **Completed:** Phase 3.11 — Python analysis pipeline (`analysis/.venv/bin/python analysis/run_all.py --version v1.0`) run on the full 9,216-game benchmark; findings in `analysis/output/v1.0/RESULTS_SUMMARY.md`.
 - **Previously completed:** Phase 3.10 — Benchmark Runner v1.0 (`npm run benchmark -- --pilot|--full`), standard-Amazons ruleset flag, Fiedler/partition metrics, structured bot search stats, ablation flags. Tests: server 23 + 9 + 35 + 13, shared 34 + 10, simulation 50/50; `tsc --noEmit` clean in all packages; server build passes.
 - **Next research step:** run the standard-Amazons benchmark as `--version v1.0-amazons` and repeat the analysis for a direct comparison.
@@ -116,6 +128,7 @@
 - **Known limits:** OpenRouter free models are frequently rate-limited upstream (HTTP 429) and some mandatory-reasoning models exceed the 10s budget (`LLM_TIMEOUT_MS`); those turns fall back to `offline:heuristic` and are flagged `fallback` in telemetry.
 
 ## Decisions & Notes Log
+- **2026-12-17:** Production hardening. Provider flags are enforced only on the public HTTP API (`getModelCatalog({ respectFeatureFlags: true })`, `assertProviderEnabled` in the route); `chooseAiTurn` stays unrestricted so `npm run experiment` / `npm run benchmark` keep every provider. The archive is admin-only because the browser can never hold `ADMIN_API_SECRET`, so the Lobby bar appears only on open local servers. Default rate limit is 120/min (not 60): the client sends every AI turn, offline bots included, to the server, and a 0.5 s AI-vs-AI match needs ~110/min. Worker queue hands a freed worker straight to the oldest waiter (the old wake-and-retry loop let new requests jump the queue). Render needs `npm ci --include=dev` (TypeScript is a devDependency and `NODE_ENV=production` skips it) and runs from the repo root because the build compiles `../shared`. Render's free-plan disk is wiped on every deploy and restart, so `AUTO_SAVE_MATCHES=true` needs a persistent disk.
 - **2026-11-19:** Project initialized as **Tribal Wars**. Decided on Full-Stack TypeScript (`Next.js` client, `Node.js/Express/Socket.IO` server, pure TS `shared` engine) and OpenAI-compatible free LLM APIs (OpenRouter/Groq).
 - **2026-11-19:** Core engine implemented. Public API: `createGame(config, random?)`, `createStateFromBoard`, `getValidActions`, `validateAction`/`isValidAction`, `applyAction` (throws `GameRuleError`), `tryApplyAction`, `hasValidAction`. `Math.random` is used only in `createGame` (injectable RNG for reproducible setups); initial placement is random over the whole board and retried until every player has a legal turn.
 - **2026-11-19:** Elimination semantics: after each turn, every *opponent* of the mover who cannot complete move+shot is eliminated (fire is permanent and vacated squares become fire, so "stuck" is permanent; this matches "eliminated at start of their turn"). The mover is evaluated at their own next turn, so a mover who traps everyone else wins even if they are now stuck too (no draws).
