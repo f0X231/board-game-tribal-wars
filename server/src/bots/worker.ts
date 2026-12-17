@@ -4,18 +4,19 @@
  */
 import { parentPort } from 'node:worker_threads';
 import type { GameState } from '../../../shared/gameEngine.js';
-import { runResearchBot } from './index.js';
+import { runResearchBot, type ResearchRunOptions } from './index.js';
 
 export interface BotJob {
   id: number;
   state: GameState;
   botId: string;
   budgetMs: number;
+  run?: ResearchRunOptions;
 }
 
 parentPort?.on('message', (job: BotJob) => {
   try {
-    parentPort!.postMessage({ id: job.id, ok: true, decision: runResearchBot(job.state, job.botId, job.budgetMs) });
+    parentPort!.postMessage({ id: job.id, ok: true, decision: runResearchBot(job.state, job.botId, job.budgetMs, job.run ?? {}) });
   } catch (err) {
     parentPort!.postMessage({ id: job.id, ok: false, error: err instanceof Error ? err.message : String(err) });
   }

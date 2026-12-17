@@ -1,0 +1,4 @@
+# Virtual environment, generated outputs and Python caches (paths relative to /analysis)
+.venv/
+output/
+__pycache__/

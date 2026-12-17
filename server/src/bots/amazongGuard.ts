@@ -72,7 +72,7 @@ interface AmazongTerms {
   enclosure: number;
 }
 
-export function amazongEval(fb: FastBoard, me: number, toMove: number, s: Scratch, withRegions: boolean): AmazongTerms {
+export function amazongEval(fb: FastBoard, me: number, toMove: number, s: Scratch, withRegions: boolean, withEnclosure = true): AmazongTerms {
   const tie = toMove === me ? 0.15 : -0.15;
   const f = features(fb, me, s, tie, true);
   const rho = f.live > 0 ? Math.min(1, f.w / f.live) : 0;
@@ -90,7 +90,8 @@ export function amazongEval(fb: FastBoard, me: number, toMove: number, s: Scratc
   }
   if (opps.length > 0) mOpp /= opps.length;
   const phaseW = 0.4 + 0.6 * rho; // enclosure matters most while the board is open
-  const m = phaseW * (mOpp - mMe);
+  // Ablation `disableEnclosureMalus`: the m term is dropped (still reported for the reasoning line).
+  const m = withEnclosure ? phaseW * (mOpp - mMe) : 0;
 
   let g = 0;
   let sDef = 0;
@@ -124,6 +125,7 @@ export function createAmazongGuard(): ResearchBot {
       const { fb, me, clock } = input;
       const s = new Scratch(fb.size);
       const ms = new Scratch(fb.size);
+      const withEnclosure = input.options.disableEnclosureMalus !== true;
       const dMe = new Uint8Array(fb.size);
       const dOp = new Uint8Array(fb.size);
       const gen = (moveKeep: number, keep: number) => (b: FastBoard, slot: number) =>
@@ -151,7 +153,7 @@ export function createAmazongGuard(): ResearchBot {
       const ab = new AlphaBeta(
         fb,
         {
-          evaluate: (b, rt, toMove) => amazongEval(b, rt, toMove, s, true).value + eliminationTerm(b, rt, 30),
+          evaluate: (b, rt, toMove) => amazongEval(b, rt, toMove, s, true, withEnclosure).value + eliminationTerm(b, rt, 30),
           candidates: (b, slot) => inner(b, slot),
           rootCandidates: (b, slot) => root(b, slot),
         },
@@ -163,8 +165,10 @@ export function createAmazongGuard(): ResearchBot {
       fb.unmake(me, r.action, k);
       return {
         action: r.action,
+        searchNodes: r.nodes,
+        simulations: null,
         reasoning:
-          `AMAZONG t+m+g−s α-β with aspiration windows: ${actionName(fb, r.action)} ` +
+          `AMAZONG ${withEnclosure ? 't+m+g−s' : 't+g−s (enclosure malus disabled)'} α-β with aspiration windows: ${actionName(fb, r.action)} ` +
           `(openness ρ=${after.rho.toFixed(2)}, enclosure balance ${signed(after.enclosure)}). ` +
           statLine([['Depth', r.depth], ['', `${r.nodes.toLocaleString('en-US')} nodes`], ['Score', signed(r.score)], ['re-searches', r.researches], ['TT hits', r.ttHits]]),
       };

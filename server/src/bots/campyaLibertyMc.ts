@@ -212,6 +212,7 @@ export function createCampyaLibertyMc(): ResearchBot {
       const dMe = new Uint8Array(fb.size);
       const dOp = new Uint8Array(fb.size);
       let playoutPlies = 0;
+      const noLiberty = input.options.disableLibertyRule === true;
       const value = (b: FastBoard, root: number) => accessibility(b, root, s);
       const mcts = new MoveGroupMcts(
         fb,
@@ -247,7 +248,7 @@ export function createCampyaLibertyMc(): ResearchBot {
             const mask = b.aliveMask;
             let slot = toMove;
             for (let ply = 0; ply < horizon && b.aliveCount() > 1; ply++) {
-              const a = libertyMove(b, slot, rnd, iso);
+              const a = noLiberty ? randomAction(b, slot, rnd) : libertyMove(b, slot, rnd, iso);
               if (a < 0) {
                 if (slot === root) break;
                 b.aliveMask &= ~(1 << slot);
@@ -266,13 +267,16 @@ export function createCampyaLibertyMc(): ResearchBot {
         },
         C_UCT,
         prng(fb.hashLo ^ 0xca3b7a ^ (me * 0x27d4eb2d)),
+        input.options.disableMoveGroups === true,
       );
       const res = mcts.run(me, clock);
       const elapsed = Math.max(1, input.budgetMs - Math.max(0, clock.remaining()));
       return {
         action: res.action,
+        simulations: res.simulations,
+        searchNodes: clock.totalNodes(),
         reasoning:
-          `Split-action UCT with liberty-rule playouts (horizon ${horizon} plies, ${rootIsolated.size} isolated totem(s) pruned): ` +
+          `Split-action UCT with ${noLiberty ? 'random (liberty rule disabled)' : 'liberty-rule'} playouts (horizon ${horizon} plies, ${rootIsolated.size} isolated totem(s) pruned): ` +
           `${actionName(fb, res.action)} scored ${(res.value * 100).toFixed(0)}% accessibility-weighted. ` +
           statLine([
             ['', `${res.simulations.toLocaleString('en-US')} playouts`],

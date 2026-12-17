@@ -86,6 +86,8 @@ export function createAnkyRelTerritory(): ResearchBot {
         const fill = bestFillAction(fb, me, clock);
         return {
           action: fill.action,
+          searchNodes: fill.nodes,
+          simulations: null,
           reasoning:
             `Areas are independent: single-agent endgame search fills our territory, ${actionName(fb, fill.action)}. ` +
             statLine([['Fill', `${fill.turns} turns${fill.proven ? ' (optimal)' : ''}`], ['nodes', fill.nodes]]),

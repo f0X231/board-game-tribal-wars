@@ -134,7 +134,7 @@ export class AlphaBeta {
           result.proven = true;
           break;
         }
-        if (clock.remaining() < 1) break;
+        if (clock.expired()) break;
       }
     } catch (err) {
       // The deadline interrupts make/unmake mid-tree: put the board back first.
@@ -303,12 +303,13 @@ export class AlphaBeta {
     const from = fromOf(a);
     const to = toOf(a);
     const sh = shootOf(a);
-    if (fb.cells[from] !== slot + 2 || from === to || to === sh || sh === from) return false;
+    if (fb.cells[from] !== slot + 2 || from === to || to === sh || (sh === from && fb.burnOrigin)) return false;
     if (!this.lineClear(from, to, -1)) return false;
-    return this.lineClear(to, sh, from);
+    // Tribal Wars: the vacated square is fire. Standard Amazons: it is empty (passable / targetable).
+    return fb.burnOrigin ? this.lineClear(to, sh, from) : this.lineClear(to, sh, -1, from);
   }
 
-  private lineClear(a: number, b: number, alsoBlocked: number): boolean {
+  private lineClear(a: number, b: number, alsoBlocked: number, alsoOpen = -1): boolean {
     const g = this.fb.g;
     const dr = Math.sign(g.row[b]! - g.row[a]!);
     const dc = Math.sign(g.col[b]! - g.col[a]!);
@@ -318,7 +319,7 @@ export class AlphaBeta {
     const step = dr * this.fb.n + dc;
     let v = a + step;
     for (;;) {
-      if (v === alsoBlocked || this.fb.cells[v] !== 0) return false;
+      if (v !== alsoOpen && (v === alsoBlocked || this.fb.cells[v] !== 0)) return false;
       if (v === b) return true;
       v += step;
     }
@@ -397,7 +398,37 @@ export class MoveGroupMcts {
     private readonly hooks: MctsHooks,
     private readonly c: number,
     private readonly rnd: () => number,
+    /**
+     * Ablation (`disableMoveGroups`): flat UCT — every decision node branches
+     * directly on complete packed actions (movement × arrow) instead of a
+     * movement layer followed by an arrow layer.
+     */
+    private readonly flat = false,
   ) {}
+
+  /** Flat-mode edges: complete actions, interleaved by arrow rank so the best-first prior order is kept. */
+  private flatActions(slot: number, pairs: ReadonlyArray<number>): number[] {
+    const fb = this.fb;
+    const perPair: number[][] = [];
+    for (const pair of pairs) {
+      const from = fromOfPair(pair);
+      const to = toOfPair(pair);
+      const k = fb.move(slot, from, to);
+      perPair.push(this.hooks.arrows(fb, slot, from, to).map((cell) => pack(from, to, cell)));
+      fb.unmove(slot, from, to, k);
+    }
+    const out: number[] = [];
+    for (let rank = 0; ; rank++) {
+      let any = false;
+      for (const list of perPair) {
+        if (rank < list.length) {
+          out.push(list[rank]!);
+          any = true;
+        }
+      }
+      if (!any) return out;
+    }
+  }
 
   run(slot: number, clock: Clock, restrictRoot?: (pair: number) => boolean): MctsResult {
     const fb = this.fb;
@@ -407,7 +438,7 @@ export class MoveGroupMcts {
       const r = pairs.filter(restrictRoot);
       if (r.length > 0) pairs = r;
     }
-    root.untried = pairs;
+    root.untried = this.flat ? this.flatActions(slot, pairs) : pairs;
     root.children = [];
     let sims = 0;
     const path: Node[] = [];
@@ -474,6 +505,10 @@ export class MoveGroupMcts {
     // Final choice: most-visited movement, then its most-visited arrow.
     const ranked: Array<[number, number, number]> = [];
     for (const m of root.children!) {
+      if (this.flat) {
+        ranked.push([m.edge, m.visits, m.visits > 0 ? m.wins / m.visits : 0]);
+        continue;
+      }
       if (!m.children || m.children.length === 0) continue;
       let bestArrow = m.children[0]!;
       for (const a of m.children) if (a.visits > bestArrow.visits) bestArrow = a;
@@ -507,7 +542,8 @@ export class MoveGroupMcts {
     const fb = this.fb;
     node.children = [];
     if (node.kind === 0) {
-      node.untried = this.hooks.movePairs(fb, node.slot, false);
+      const pairs = this.hooks.movePairs(fb, node.slot, false);
+      node.untried = this.flat ? this.flatActions(node.slot, pairs) : pairs;
       if (node.untried.length === 0) node.terminal = true;
     } else {
       node.untried = this.hooks.arrows(fb, node.slot, fromOfPair(node.edge), toOfPair(node.edge));
@@ -517,6 +553,10 @@ export class MoveGroupMcts {
 
   private applyEdge(parent: Node, edge: number, undo: Array<{ t: 0 | 1; slot: number; from: number; to: number; k: number; cell: number }>): Node {
     const fb = this.fb;
+    if (this.flat) {
+      this.applyFlat(parent.slot, edge, undo);
+      return { kind: 0, mover: parent.slot, slot: fb.nextAlive(parent.slot), edge, visits: 0, wins: 0, children: null, untried: null, terminal: false };
+    }
     if (parent.kind === 0) {
       const from = fromOfPair(edge);
       const to = toOfPair(edge);
@@ -532,6 +572,10 @@ export class MoveGroupMcts {
 
   private applyEdgeExisting(parent: Node, child: Node, undo: Array<{ t: 0 | 1; slot: number; from: number; to: number; k: number; cell: number }>): void {
     const fb = this.fb;
+    if (this.flat) {
+      this.applyFlat(parent.slot, child.edge, undo);
+      return;
+    }
     if (parent.kind === 0) {
       const from = fromOfPair(child.edge);
       const to = toOfPair(child.edge);
@@ -541,6 +585,17 @@ export class MoveGroupMcts {
       fb.shoot(child.edge);
       undo.push({ t: 1, slot: parent.slot, from: -1, to: -1, k: 0, cell: child.edge });
     }
+  }
+
+  /** Flat mode: one edge = move + arrow (two undo records). */
+  private applyFlat(slot: number, action: number, undo: Array<{ t: 0 | 1; slot: number; from: number; to: number; k: number; cell: number }>): void {
+    const fb = this.fb;
+    const from = fromOf(action);
+    const to = toOf(action);
+    const k = fb.move(slot, from, to);
+    undo.push({ t: 0, slot, from, to, k, cell: -1 });
+    fb.shoot(shootOf(action));
+    undo.push({ t: 1, slot, from: -1, to: -1, k: 0, cell: shootOf(action) });
   }
 
   private select(node: Node): Node {

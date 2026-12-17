@@ -8,8 +8,9 @@
     "build": "tsc",
     "start": "node dist/server/src/index.js",
     "typecheck": "tsc --noEmit",
-    "test": "tsx tests/aiService.test.ts && tsx tests/matches.test.ts && tsx tests/researchBots.test.ts",
-    "experiment": "tsx src/runExperiment.ts"
+    "test": "tsx tests/aiService.test.ts && tsx tests/matches.test.ts && tsx tests/researchBots.test.ts && tsx tests/benchmark.test.ts",
+    "experiment": "tsx src/runExperiment.ts",
+    "benchmark": "tsx src/benchmark/runBenchmark.ts"
   },
   "keywords": [],
   "author": "",
