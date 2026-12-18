@@ -110,7 +110,8 @@
 - [x] "📜 Rules / กติกา" button (`RulesButton`) in the Lobby header and the in-game HUD top bar; the modal is rendered through a portal, so the match keeps running underneath
 - [x] Closes with X, backdrop click or `Escape`; focus moves to X on open, is kept inside the dialog and returns to the button on close; page scroll is locked while open
 - [x] Verified: `tsc --noEmit`, `npm run lint`, `npm run build` clean in `/client`; headless Chrome at 1280px and 390px (open from Lobby + HUD, language switch persists, Esc / backdrop / X close, match state unchanged)
-- [ ] Known issue (existed before this change): at 390px the Lobby tribe-seat rows overflow by ~25px, which widens the page and slightly clips any fixed overlay opened from the Lobby
+- [x] Fixed Lobby **Tribe seats** overflow: the seats `<fieldset>` gets `min-w-0` (a fieldset defaults to `min-width: min-content`, so the longest model name in a `<select>` stretched it past the scroll; this was the real cause), seat rows `min-w-0 overflow-hidden`, tribe label `w-28 sm:w-36 shrink-0`, `<select>` `w-full min-w-0 flex-1 truncate`, status row `flex flex-wrap items-center justify-between` (`min-w-0` text, `shrink-0` Refresh button)
+  - Verified: `tsc --noEmit`, `npm run lint`, `npm run build` clean; headless Chrome at 390px and 1280px with the server offline and online (longest research-bot name in all 4 seats): page width equals the viewport (was 415px at 390px), selects and ⟳ Refresh Models stay inside the parchment
 
 ## Phase 4: Online Multiplayer (`/server` & `/client`)
 - [ ] Implement Socket.IO Room Manager (`create_room`, `join_room`, `start_game`)
@@ -121,7 +122,7 @@
 ---
 
 ## Current Focus
-- **Completed:** Phase 3.13 — bilingual (Thai/English) How to Play & Official Rules modal, opened from the Lobby and the in-game HUD.
+- **Completed:** Phase 3.13 — bilingual (Thai/English) How to Play & Official Rules modal, opened from the Lobby and the in-game HUD; Lobby Tribe seats overflow fixed (390px and desktop).
 - **Completed:** Phase 3.12 — production hardening for Vercel (client) + Render (server); see `DEPLOYMENT.md`. Next: deploy, then set the real Vercel domain in Render's `CORS_ORIGINS`.
 - **Completed:** Phase 3.11 — Python analysis pipeline (`analysis/.venv/bin/python analysis/run_all.py --version v1.0`) run on the full 9,216-game benchmark; findings in `analysis/output/v1.0/RESULTS_SUMMARY.md`.
 - **Previously completed:** Phase 3.10 — Benchmark Runner v1.0 (`npm run benchmark -- --pilot|--full`), standard-Amazons ruleset flag, Fiedler/partition metrics, structured bot search stats, ablation flags. Tests: server 23 + 9 + 35 + 13, shared 34 + 10, simulation 50/50; `tsc --noEmit` clean in all packages; server build passes.
