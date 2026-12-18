@@ -4,6 +4,7 @@ import type { MatchConfig } from "@/lib/matchConfig";
 import { useLocalMatch } from "@/lib/useLocalMatch";
 import { Board } from "./Board";
 import { BattleLog, PhaseBanner, TribeRoster } from "./Hud";
+import { RulesButton } from "./RulesModal";
 import { VictoryModal } from "./VictoryModal";
 
 export function MatchScreen({ config, onLobby }: { config: MatchConfig; onLobby: () => void }) {
@@ -19,9 +20,12 @@ export function MatchScreen({ config, onLobby }: { config: MatchConfig; onLobby:
       <aside className="flex w-full flex-col gap-4 lg:sticky lg:top-6 lg:h-[calc(100vh-3rem)] lg:w-80">
         <div className="flex items-center justify-between">
           <h1 className="font-display text-xl font-black tracking-wide text-gold">Tribal Wars</h1>
-          <span className="text-xs text-stone-400">
-            {game.boardSize}×{game.boardSize} · Turn {game.turnNumber}
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-stone-400">
+              {game.boardSize}×{game.boardSize} · Turn {game.turnNumber}
+            </span>
+            <RulesButton />
+          </div>
         </div>
         <PhaseBanner
           game={game}

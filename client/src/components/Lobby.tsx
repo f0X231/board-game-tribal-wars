@@ -17,6 +17,7 @@ import { API_URL, LOCAL_BOTS, archiveExportUrl, fetchArchiveCount, fetchModels }
 import { AI_DELAY_OPTIONS, HUMAN, type MatchConfig, type SlotController } from "@/lib/matchConfig";
 import { TRIBES } from "@/lib/tribes";
 import { Totem } from "./art";
+import { RulesButton } from "./RulesModal";
 
 interface LobbyProps {
   initial: MatchConfig;
@@ -343,7 +344,10 @@ export function Lobby({ initial, onStart }: LobbyProps) {
     <div className="mx-auto w-full max-w-2xl px-4 py-10 sm:py-14">
       <div className="scroll-rod mx-[-12px] h-5 rounded-full" />
       <section className="parchment relative px-6 py-8 sm:px-12 sm:py-10">
-        <header className="text-center">
+        <div className="absolute right-3 top-3 sm:right-5 sm:top-4">
+          <RulesButton tone="parchment" />
+        </div>
+        <header className="pt-6 text-center sm:pt-0">
           <p className="font-display text-xs font-bold uppercase tracking-[0.45em] text-[#7c2d12]">The Ritual of Fire</p>
           <h1 className="font-display mt-2 text-4xl font-black tracking-wide text-ink sm:text-5xl">Tribal Wars</h1>
           <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-ink/80">

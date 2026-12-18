@@ -104,6 +104,14 @@
 - [x] `render.yaml` Blueprint + root `DEPLOYMENT.md` (Render server, Vercel client, env var table, checks)
 - [x] Tests: server 24 + 17 + 35 + 14 (feature flags, admin secret, auto-save off, export-all, CORS, 429, FIFO queue + overflow), shared 34 + 10, simulation 50/50; `tsc --noEmit` clean in all packages; `npm run build` passes in `/server` (dist includes `bots/worker.js`) and `/client`; built server answered a research-bot turn via worker threads
 
+## Phase 3.13: Bilingual How to Play & Official Rules (`/client`)
+- [x] `client/src/components/RulesModal.tsx`: parchment-scroll modal with 5 sections (goal, setup + snake draft + First Mover Rule, 3-step turn, permanent fire + elimination, AI Arena + 9 research bots + JSON/CSV export), mini-board diagrams (move, fire trail, arrow, trapped totem) built from the real tile/totem/fire art
+- [x] Language toggle `ไทย | EN` (default Thai, remembered in `localStorage` key `tribal-wars:rules-lang`); `lang` attribute on the dialog
+- [x] "📜 Rules / กติกา" button (`RulesButton`) in the Lobby header and the in-game HUD top bar; the modal is rendered through a portal, so the match keeps running underneath
+- [x] Closes with X, backdrop click or `Escape`; focus moves to X on open, is kept inside the dialog and returns to the button on close; page scroll is locked while open
+- [x] Verified: `tsc --noEmit`, `npm run lint`, `npm run build` clean in `/client`; headless Chrome at 1280px and 390px (open from Lobby + HUD, language switch persists, Esc / backdrop / X close, match state unchanged)
+- [ ] Known issue (existed before this change): at 390px the Lobby tribe-seat rows overflow by ~25px, which widens the page and slightly clips any fixed overlay opened from the Lobby
+
 ## Phase 4: Online Multiplayer (`/server` & `/client`)
 - [ ] Implement Socket.IO Room Manager (`create_room`, `join_room`, `start_game`)
 - [ ] Enforce server-authoritative move validation using `/shared/gameEngine.ts`
@@ -113,6 +121,7 @@
 ---
 
 ## Current Focus
+- **Completed:** Phase 3.13 — bilingual (Thai/English) How to Play & Official Rules modal, opened from the Lobby and the in-game HUD.
 - **Completed:** Phase 3.12 — production hardening for Vercel (client) + Render (server); see `DEPLOYMENT.md`. Next: deploy, then set the real Vercel domain in Render's `CORS_ORIGINS`.
 - **Completed:** Phase 3.11 — Python analysis pipeline (`analysis/.venv/bin/python analysis/run_all.py --version v1.0`) run on the full 9,216-game benchmark; findings in `analysis/output/v1.0/RESULTS_SUMMARY.md`.
 - **Previously completed:** Phase 3.10 — Benchmark Runner v1.0 (`npm run benchmark -- --pilot|--full`), standard-Amazons ruleset flag, Fiedler/partition metrics, structured bot search stats, ablation flags. Tests: server 23 + 9 + 35 + 13, shared 34 + 10, simulation 50/50; `tsc --noEmit` clean in all packages; server build passes.
