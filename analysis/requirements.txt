@@ -5,3 +5,8 @@ statsmodels
 scikit-learn
 matplotlib
 seaborn
+# PDF editions of the report (08_build_pdfs.py): Markdown -> HTML + KaTeX, printed by headless Chrome
+# (uses an installed Google Chrome, else run: analysis/.venv/bin/playwright install chromium)
+playwright
+markdown
+pypdfium2
