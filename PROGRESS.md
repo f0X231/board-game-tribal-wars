@@ -91,7 +91,16 @@
 - [x] `common.py` (paths, `--version` / `--bootstrap`, loaders, scenario-cluster statistics, CSV/LaTeX tables, figure style)
 - [x] `00_audit.py`, `01_phase_transition.py`, `02_opening_geometry.py`, `03_percolation.py`, `04_leaderboard.py`, `run_all.py` → `analysis/output/<version>/` (`RESULTS_SUMMARY.md`, `figures/` at 300 DPI, `tables/`, `results/`)
 - [x] Verified on v1.0: 16 audit checks pass, 2 warnings (one 14,887 s turn with the only fallback, `s083-p19-sw1` turn 25); Bradley-Terry fit matches statsmodels, Holm matches statsmodels, region labelling matches a BFS on 1,500 boards; also runs end to end on a throwaway 1,152-game standard-Amazons set (100 ms budget, deleted afterwards)
-- [ ] Run the benchmark with `--ruleset standard-amazons --version v1.0-amazons`, then `analysis/.venv/bin/python analysis/run_all.py --version v1.0-amazons` for the comparison
+- [x] Standard-Amazons benchmark `--version v1.0-amazons` (pilot: 2,304 games on 32 of the 128 scenarios, 3,500 ms) and `run_all.py --version v1.0-amazons`
+- [ ] Optional: full 128-scenario Amazons run (9,216 games) to tighten the scenario-level comparisons (geometry, positional maps)
+
+## Phase 3.14: Cross-Game Comparison (`analysis/05_cross_game_comparison.py`)
+- [x] Paired design: Tribal Wars restricted to the same 32 scenarios ("TW-32", identical `game_id`s, agents and colours) vs Amazons ("AM-32"), joint scenario-cluster bootstrap for every difference; TW-128 as reference
+- [x] Percolation: p_c (λ₂ < 0.01, army separation), event-time distributions, paired turn ratios AM/TW (2 = coverage scaling, 1 = turn scaling), Fiedler decay constant k on a common coverage window
+- [x] Phase transition on the coverage scale: 3-feature turn-by-turn logits, R² landmarks (0.25/0.5/0.75), β(p) alignment test (same coverage vs same turn), peaks and dominant features
+- [x] Opening geometry: slopes per SD for centroid / hull / symmetry in each game plus a paired slope-difference test, per-scenario score correlation, side-by-side D4-pooled positional heatmaps with permutation tests
+- [x] Rankings: Bradley-Terry Elo per game, exact Spearman ρ / Kendall τ with bootstrap CIs, ΔElo per agent, pairwise head-to-head agreement
+- [x] Outputs in `analysis/output/comparison/`: `CROSS_GAME_REPORT.md`, 8 figures at 300 DPI, 12 CSV + LaTeX tables, `results/05_cross_game.json` (~20 s run); regenerated the missing `analysis/output/v1.0/` with `run_all.py --version v1.0`
 
 ## Phase 4: Online Multiplayer (`/server` & `/client`)
 - [ ] Implement Socket.IO Room Manager (`create_room`, `join_room`, `start_game`)
@@ -104,7 +113,8 @@
 ## Current Focus
 - **Completed:** Phase 3.11 — Python analysis pipeline (`analysis/.venv/bin/python analysis/run_all.py --version v1.0`) run on the full 9,216-game benchmark; findings in `analysis/output/v1.0/RESULTS_SUMMARY.md`.
 - **Previously completed:** Phase 3.10 — Benchmark Runner v1.0 (`npm run benchmark -- --pilot|--full`), standard-Amazons ruleset flag, Fiedler/partition metrics, structured bot search stats, ablation flags. Tests: server 23 + 9 + 35 + 13, shared 34 + 10, simulation 50/50; `tsc --noEmit` clean in all packages; server build passes.
-- **Next research step:** run the standard-Amazons benchmark as `--version v1.0-amazons` and repeat the analysis for a direct comparison.
+- **Completed:** Phase 3.14 — cross-game comparison (`analysis/.venv/bin/python analysis/05_cross_game_comparison.py`), report in `analysis/output/comparison/CROSS_GAME_REPORT.md`. Main results: percolation landmarks scale with fire coverage (turn ratio AM/TW 1.87–2.07, Fiedler k 15.9 vs 14.3 per unit coverage); R² rises in step with coverage, but Tribal Wars tops out at 0.72 against 0.94; agent rankings generalize (Spearman ρ = 0.88, Kendall τ = 0.72); opening-geometry effects are underpowered at 32 scenarios.
+- **Next research step (optional):** full 128-scenario Amazons run to tighten the geometry / positional-map comparison.
 - **Previously completed:** Phase 3.9 — `--round-robin` tournaments with leaderboard + summary JSON (`npm run experiment -- --round-robin --models all-research`).
 - **Previously completed:** Phase 3.8 — research bots #8 `campya-liberty-mc` and #9 `guo-phased-uct` (9 research bots total). Tests: server 23 + 9 + 35, shared 34 + 10; `tsc --noEmit` and builds clean in all packages.
 - **Previously completed:** Phase 3.7 — 7 deep-search research bots (Amazons papers adapted to Tribal Wars) with a 3–5 s anytime budget, worker threads, Lobby group, HUD indicator, experiment `--bot-budget-ms` / `--jsonl` / `--csv`. Tests: server 23 + 9 + 23, shared 34 + 10; `tsc --noEmit` and builds clean in all packages.
@@ -116,6 +126,7 @@
 - **Known limits:** OpenRouter free models are frequently rate-limited upstream (HTTP 429) and some mandatory-reasoning models exceed the 10s budget (`LLM_TIMEOUT_MS`); those turns fall back to `offline:heuristic` and are flagged `fallback` in telemetry.
 
 ## Decisions & Notes Log
+- **2026-12-18:** Cross-game comparison uses the 32 shared scenarios as a paired design (each Amazons game has a Tribal Wars twin with the same `game_id`), not TW-128 vs AM-32, so ruleset differences are not confounded with scenario sampling; both games are resampled jointly by scenario. "Coverage vs turn" is tested as the turn ratio AM/TW (2 = same fire coverage, 1 = same turn). A landmark the point estimate never reaches gets no CI (the bootstrap draws that reach it are a biased subset). The analysis uses 3 phase-transition features (`trapped_diff` left out, as requested), so its β values differ slightly from `01_phase_transition.py`.
 - **2026-11-19:** Project initialized as **Tribal Wars**. Decided on Full-Stack TypeScript (`Next.js` client, `Node.js/Express/Socket.IO` server, pure TS `shared` engine) and OpenAI-compatible free LLM APIs (OpenRouter/Groq).
 - **2026-11-19:** Core engine implemented. Public API: `createGame(config, random?)`, `createStateFromBoard`, `getValidActions`, `validateAction`/`isValidAction`, `applyAction` (throws `GameRuleError`), `tryApplyAction`, `hasValidAction`. `Math.random` is used only in `createGame` (injectable RNG for reproducible setups); initial placement is random over the whole board and retried until every player has a legal turn.
 - **2026-11-19:** Elimination semantics: after each turn, every *opponent* of the mover who cannot complete move+shot is eliminated (fire is permanent and vacated squares become fire, so "stuck" is permanent; this matches "eliminated at start of their turn"). The mover is evaluated at their own next turn, so a mover who traps everyone else wins even if they are now stuck too (no draws).
